@@ -3,58 +3,57 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    flake-utils.url = "github:numtide/flake-utils";
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
-  outputs = inputs @ { self, nixpkgs, flake-utils, rust-overlay, ...  }:
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        overlays = [ rust-overlay.overlays.default ];
-        pkgs = import nixpkgs {
-          inherit system overlays;
+  outputs = { self, nixpkgs }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      eachSystem = f:
+        nixpkgs.lib.foldl' nixpkgs.lib.recursiveUpdate { } (
+          map (system: nixpkgs.lib.mapAttrs (_: value: { ${system} = value; }) (f system)) systems
+        );
+    in eachSystem (system: let
+        pkgs = import nixpkgs { inherit system; };
+
+        mkPlugin = name: pkgs.callPackage ./plugins.nix {
+          inherit name;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./plugins
+            ];
+          };
+          lockFile = ./Cargo.lock;
         };
 
-        lockFile = ./Cargo.lock;
-
-        # Rust toolchain with overlay
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [ "rust-src" "rust-analyzer" ];
-        };
+        bookmarks-launcher = mkPlugin "bookmarks-launcher";
+        tmuxinator-launcher = mkPlugin "tmuxinator-launcher";
       in
       {
-        formatter = pkgs.nixpkgs-fmt;
+        formatter = pkgs.nixfmt-rfc-style;
 
-        # Development shell for plugin development
+        packages = {
+          inherit bookmarks-launcher tmuxinator-launcher;
+          default = bookmarks-launcher;
+        };
+
         devShells.default = pkgs.mkShell {
           name = "anyrun-plugin-dev";
-
-          buildInputs = [
-            # Rust toolchain
-            rustToolchain
-
-            # Required libraries for anyrun plugins
-            pkgs.glib
-            pkgs.atk
-            pkgs.gtk3
-            pkgs.gtk-layer-shell
-            pkgs.librsvg
-            pkgs.pango
-            pkgs.cairo
-            pkgs.gdk-pixbuf
+          inputsFrom = [
+            bookmarks-launcher
+            tmuxinator-launcher
           ];
 
-          nativeBuildInputs = [
-            pkgs.pkg-config
-            pkgs.makeWrapper
+          packages = with pkgs; [
+            rust-analyzer
+            clippy
+            rustfmt
           ];
 
-          # Environment variables for building
           RUST_BACKTRACE = "1";
-          RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
 
           shellHook = ''
             echo "Anyrun plugin development environment"
@@ -68,24 +67,8 @@
           '';
         };
 
-        packages = {
-          # Example:  expose each plugin as a package
-          # Uncomment and modify based on your plugins
-          #
-          # my-plugin = pkgs.callPackage ./plugins.nix {
-          #   inherit inputs lockFile;
-          #   name = "my-plugin";
-          # };
-
-          bookmarks-launcher = pkgs.callPackage ./plugins.nix {
-            inherit inputs lockFile;
-            name = "bookmarks-launcher";
-          };
-
-          tmuxinator-launcher = pkgs.callPackage ./plugins.nix {
-            inherit inputs lockFile;
-            name = "tmuxinator-launcher";
-          };
+        checks = {
+          inherit bookmarks-launcher tmuxinator-launcher;
         };
       }
     );
