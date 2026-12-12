@@ -13,4 +13,4 @@ windows:
   - term:
   - git-lg: lazygit
   - flake-term:
-      root: <%= ENV["NIX_DOTFILES"] %>
+      root: <%= ENV["FLAKE"] %>
